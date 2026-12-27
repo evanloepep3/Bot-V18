@@ -1,0 +1,865 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2563eb">
+<link rel="manifest" href="manifest.json">
+<title>Mini Bot V18</title>
+<style>
+• { box-sizing: border-box; font-family: sans-serif; }
+body { margin: 0; background: #111318; color: #f3f4f6; }
+.app { max-width: 640px; margin: 0 auto; min-height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding: 12px; gap: 8px; }
+.top { display: flex; flex-direction: column; gap: 6px; }
+.top-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+h1 { font-size: 16px; margin: 0; }
+.btns { display: flex; gap: 5px; flex-wrap: wrap; }
+button { border: 0; border-radius: 8px; padding: 8px 9px; font-weight: 700; cursor: pointer; }
+.ghost { background: #262b36; color: #e5e7eb; font-size: 12px; }
+.send { background: #2563eb; color: #fff; }
+#log { flex: 1; overflow-y: auto; background: #181b22; border: 1px solid #2b303c; border-radius: 12px; padding: 12px; }
+.msg { margin-bottom: 8px; padding: 9px 12px; border-radius: 10px; line-height: 1.4; white-space: pre-wrap; }
+.user { background: #2563eb; color: #fff; margin-left: 18%; }
+.bot { background: #262b36; color: #f3f4f6; margin-right: 18%; }
+.row { display: flex; gap: 8px; }
+input { flex: 1; border: 1px solid #2b303c; background: #181b22; color: #fff; border-radius: 8px; padding: 10px; font-size: 16px; }
+#status { font-size: 12px; color: #9ca3af; }
+</style>
+</head>
+<body>
+<div class="app">
+<div class="top">
+<div class="top-row">
+<h1>Mini Bot V18</h1>
+<div class="btns">
+<button class="ghost" type="button" onclick="startGameUI()">Jeu</button>
+<button class="ghost" type="button" onclick="startRpsUI()">PFC</button>
+<button class="ghost" id="webBtn" type="button" onclick="toggleWebUI()">Web: ON</button>
+<button class="ghost" type="button" onclick="speakLastBot()">Lire</button>
+<button class="ghost" type="button" onclick="copyLastBot()">Copier</button>
+<button class="ghost" type="button" onclick="showHelpUI()">Aide</button>
+<button class="ghost" type="button" onclick="clearChat()">Effacer</button>
+</div>
+</div>
+<div id="status">V18 PWA prête</div>
+</div>
+<div id="log"></div>
+<div class="row">
+<input id="q" type="text" placeholder="Météo ville, def : mot, livre : ... ou cherche : ...">
+<button class="send" type="button" onclick="sendMsg()">Envoyer</button>
+</div>
+</div>
+
+<script>
+var STORAGE_KEY = "minibot_v18_state";
+var userName = "";
+var userCity = "";
+var lastWeatherCity = "";
+var game = null;
+var rpsMode = false;
+var webEnabled = true;
+var msgCount = 0;
+var lastBotMsg = "";
+var lastTopic = "";
+var learned = {};
+
+var FAQ = [
+{ stems: ["planete", "systeme solaire"], answer: "Il y a 8 planètes dans le système solaire : Mercure, Vénus, Terre, Mars, Jupiter, Saturne, Uranus et Neptune." },
+{ stems: ["capitale", "france"], answer: "La capitale de la France est Paris." },
+{ stems: ["vitesse", "lumiere"], answer: "Dans le vide, la lumière voyage à environ 300 000 km/s." },
+{ stems: ["terre", "lune", "distance"], answer: "La Lune est en moyenne à environ 384 400 km de la Terre." }
+];
+
+var BANK = [
+{ stems: ["salut", "bonjour", "bonsoir", "coucou", "yo", "hey", "slt", "bjr", "allo", "wsh", "kikou"],
+replies: function() {
+var n = userName ? " " + userName : "";
+return ["Salut" + n + " !", "Hey" + n + " ! Quoi de neuf ?", "Coucou" + n + " !", "Bonjour" + n + " !"];
+}
+},
+{ stems: ["ca va", "comment va", "forme", "roule", "trankil", "tranquil", "sava"],
+replies: ["Nickel et toi ?", "Super forme en local !", "Toujours prêt.", "Ça roule !"]
+},
+{ stems: ["au revoir", "bye", "ciao", "a plus", "bonne nuit", "tchao", "partir", "quitter", "salut bye"],
+replies: ["À la prochaine !", "Bonne nuit !", "Salut, à bientôt.", "Bon repos !"]
+},
+{ stems: ["merci", "thank", "cool", "super", "bravo", "parfait", "nickel", "styl", "genial", "magnif", "chouett"],
+replies: ["Avec plaisir !", "Content que ça te plaise.", "Toujours là !", "Merci, c'est gentil."]
+},
+{ stems: ["heure", "horloge", "minuit", "midi", "fuseau"],
+replies: function() { return ["Il est " + new Date().toLocaleTimeString("fr-FR") + "."]; }
+},
+{ stems: ["date", "mois", "annee", "semaine", "calendrier", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"],
+replies: function() { return ["On est le " + new Date().toLocaleDateString("fr-FR") + "."]; }
+},
+{ stems: ["blague", "rigol", "drol", "rire", "humour", "vanne", "mdr", "ptdr", "gag"],
+replies: [
+"Pourquoi le bug a traversé la route ? Pour aller de l'autre côté du script.",
+"Quel est le comble pour un fichier HTML ? Perdre la tête sans balise head.",
+"Pourquoi le téléphone est allé chez le médecin ? Il avait un virus."
+ ]
+},
+{ stems: ["motiv", "fatig", "flemm", "marre", "stress", "deprim", "trist", "ennui", "courag", "coler", "enerv", "angoiss", "ras le bol"],
+replies: ["Fais une pause, bois un verre d'eau et avance doucement.", "Un petit pas compte déjà.", "Respire un coup, tu gères."]
+},
+{ stems: ["html", "javascript", "python", "programm", "fichier", "samsung", "android", "logiciel", "serveur", "css", "api", "git", "code", "bug", "bot"],
+replies: ["Un seul fichier HTML/JS, c'est top pour tester vite.", "Tu fais déjà tourner un bot local sur ton S23."]
+},
+{ stems: ["gaming", "console", "ps5", "xbox", "switch", "manette", "multiplayer", "score", "jeux", "jouer"],
+replies: ["Tu joues plutôt solo ou multijoueur ?", "Tape jeu pour lancer le 1-20 ou pfc pour shifumi."]
+},
+{ stems: ["film", "serie", "cinema", "anime", "manga", "netflix", "acteur", "realisateur", "episode", "thriller", "comedie", "horreur"],
+replies: ["Plutôt action, SF, comédie ou thriller ?", "Un bon film du soir, valeur sûre."]
+},
+{ stems: ["musique", "rap", "rock", "electro", "jazz", "chanson", "artiste", "casque", "album", "concert", "rythme", "playlist"],
+replies: ["Tu écoutes quel style en ce moment ?", "La musique aide bien à garder le rythme."]
+},
+{ stems: ["manger", "faim", "bouffe", "pizza", "burger", "tacos", "cafe", "kebab", "sushi", "repas", "cuisine", "recette", "dessert", "gateau", "pates", "salade", "fromage"],
+replies: ["Pizza ou tacos ? Tu as envie de quoi ?", "Un café ou un chocolat chaud, ça passe toujours."]
+},
+{ stems: ["foot", "sport", "basket", "tennis", "muscu", "velo", "match", "equipe", "nager", "stade", "arbitre", "rugby", "golf"],
+replies: ["Tu suis des matchs ou tu t'entraînes ?", "Une bonne séance, ça vide la tête."]
+},
+{ stems: ["ecole", "revision", "exam", "maths", "prof", "lycee", "college", "fac", "controle", "travail", "boulot", "etude", "devoir", "diplome", "stage"],
+replies: ["Blocs de 25 min + pause, ça aide.", "Teste un calcul comme 12 + 8."]
+},
+{ stems: ["chien", "chat", "animal", "animaux", "oiseau", "poisson", "lapin", "cheval", "vache", "lion", "tigre", "serpent", "insecte", "hamster", "tortue"],
+replies: ["Team chien ou team chat ?", "Les animaux, toujours les meilleurs."]
+},
+{ stems: ["voyage", "vacances", "montagne", "avion", "train", "hotel", "plage", "pays", "passeport", "tourisme", "camping", "road trip"],
+replies: ["Plutôt plage ou montagne pour les vacances ?", "Voyager, ça change toujours les idées."]
+},
+{ stems: ["dormir", "sommeil", "cauchemar", "sieste", "insomnie", "reveil", "bailler"],
+replies: ["Coupe l'écran un peu avant de dormir si tu peux.", "Une petite sieste peut remettre d'aplomb."]
+},
+{ stems: ["argent", "euro", "euros", "budget", "economies", "banque", "carte", "solde", "promo", "facture", "impots"],
+replies: ["Je peux juste faire des calculs simples, pas gérer un budget.", "Comparer les prix avant d'acheter, toujours utile."]
+},
+{ stems: ["batterie", "chargeur", "wifi", "4g", "5g", "reseau", "ecran", "telephone", "notification", "stockage", "bluetooth"],
+replies: ["Pense à brancher le chargeur si tu es bas en batterie.", "Moi je n'ai même pas besoin de wifi pour te répondre."]
+},
+{ stems: ["espace", "etoile", "planete", "mars", "nasa", "science", "physique", "chimie", "atome", "galaxie", "univers", "fusee", "astronomie"],
+replies: ["L'espace est immense, on a encore tout à découvrir.", "La science, c'est fascinant."]
+},
+{ stems: ["histoire", "guerre", "chateau", "antiquite", "siecle", "empereur", "revolution", "moyen age", "pharaon"],
+replies: ["L'histoire explique beaucoup de choses sur le présent.", "Une époque t'intéresse plus qu'une autre ?"]
+},
+{ stems: ["famille", "amour", "coeur", "crush", "couple", "parent", "frere", "soeur", "copain", "copine", "cousin", "amitie"],
+replies: ["Les proches, c'est l'essentiel.", "On discute tranquille ici."]
+},
+{ stems: ["sante", "medecin", "hopital", "maladie", "fievre", "toux", "douleur", "pharmacie", "medicament", "dentiste", "grippe"],
+replies: ["Si tu as un vrai souci de santé, mieux vaut demander à un médecin.", "Prends soin de toi !"]
+},
+{ stems: ["oui", "ouais", "accord", "yep", "exact", "carrement", "vrai", "affirmatif"],
+replies: ["Parfait, on continue.", "Noté !", "D'accord."]
+},
+{ stems: ["non", "nop", "nope", "jamais", "faux", "pas vrai", "negatif"],
+replies: ["Ok, pas de souci.", "Compris.", "D'accord, autre sujet ?"]
+}
+];
+
+function saveState() {
+try {
+localStorage.setItem(STORAGE_KEY, JSON.stringify({
+userName: userName,
+userCity: userCity,
+lastWeatherCity: lastWeatherCity,
+webEnabled: webEnabled,
+learned: learned
+}));
+} catch (e) {}
+}
+
+function loadState() {
+try {
+var raw = localStorage.getItem(STORAGE_KEY);
+if (!raw) return;
+var data = JSON.parse(raw);
+if (data.userName) userName = data.userName;
+if (data.userCity) userCity = data.userCity;
+if (data.lastWeatherCity) lastWeatherCity = data.lastWeatherCity;
+if (typeof data.webEnabled === "boolean") webEnabled = data.webEnabled;
+if (data.learned && typeof data.learned === "object") learned = data.learned;
+} catch (e) {}
+}
+
+function setStatus(txt) {
+var el = document.getElementById("status");
+if (el) el.textContent = txt;
+}
+
+function updateStatus() {
+var info = "V18 | " + msgCount + " msg | Web:" + (webEnabled ? "ON" : "OFF");
+if (userName) info += " | " + userName;
+if (lastWeatherCity) info += " | Météo:" + lastWeatherCity;
+if (game) info += " | Jeu";
+if (rpsMode) info += " | PFC";
+setStatus(info);
+}
+
+window.onerror = function(msg, src, line) {
+setStatus("Erreur ligne " + line + " : " + msg);
+addMsg("Erreur JS ligne " + line + " : " + msg, "bot");
+};
+
+function addMsg(text, role) {
+var log = document.getElementById("log");
+var div = document.createElement("div");
+div.className = "msg " + role;
+div.textContent = text;
+log.appendChild(div);
+log.scrollTop = log.scrollHeight;
+if (role === "bot") lastBotMsg = text;
+if (role === "user") {
+msgCount += 1;
+updateStatus();
+}
+}
+
+function decodeHtml(str) {
+var ta = document.createElement("textarea");
+ta.innerHTML = str;
+return ta.value;
+}
+
+function speakLastBot() {
+if (!lastBotMsg) return;
+if (!("speechSynthesis" in window)) {
+setStatus("Lecture vocale indisponible");
+return;
+}
+window.speechSynthesis.cancel();
+var u = new SpeechSynthesisUtterance(lastBotMsg);
+u.lang = "fr-FR";
+window.speechSynthesis.speak(u);
+setStatus("Lecture en cours...");
+}
+
+function copyLastBot() {
+if (!lastBotMsg) {
+addMsg("Aucune réponse du bot à copier.", "bot");
+return;
+}
+if (navigator.clipboard && navigator.clipboard.writeText) {
+navigator.clipboard.writeText(lastBotMsg).then(function() {
+setStatus("Dernière réponse copiée");
+}).catch(function() {
+setStatus("Copie non autorisée par le navigateur");
+});
+} else {
+setStatus("Presse-papiers indisponible ici");
+}
+}
+
+function cleanText(s) {
+var out = s.toLowerCase();
+out = out.replace(/à|â|ä/g, "a");
+out = out.replace(/é|è|ê|ë/g, "e");
+out = out.replace(/î|ï/g, "i");
+out = out.replace(/ô|ö/g, "o");
+out = out.replace(/ù|û|ü/g, "u");
+out = out.replace(/ç/g, "c");
+out = out.replace(/’/g, "'");
+out = out.replace(/ +/g, " ");
+return out.trim();
+}
+
+function pick(list) {
+if (!list || list.length === 0) return "";
+if (list.length === 1) return list[0];
+var choice = list[Math.floor(Math.random() * list.length)];
+if (choice === lastBotMsg) {
+choice = list[(list.indexOf(choice) + 1) % list.length];
+}
+return choice;
+}
+
+function toggleWebUI() {
+webEnabled = !webEnabled;
+saveState();
+var btn = document.getElementById("webBtn");
+if (btn) btn.textContent = "Web: " + (webEnabled ? "ON" : "OFF");
+updateStatus();
+addMsg(webEnabled ? "Recherche Web activée." : "Mode 100 % hors ligne activé.", "bot");
+}
+
+function startGameUI() {
+rpsMode = false;
+game = { target: Math.floor(Math.random() * 20) + 1, tries: 6 };
+updateStatus();
+addMsg("Jeu lancé ! Devine un nombre entre 1 et 20 (6 essais). Tape stop pour quitter.", "bot");
+}
+
+function startRpsUI() {
+game = null;
+rpsMode = true;
+updateStatus();
+addMsg("Pierre-Feuille-Ciseaux ! Écris pierre, feuille ou ciseaux (ou stop).", "bot");
+}
+
+function showHelpUI() {
+addMsg(
+"Aide V18 PWA :\n" +
+"- Météo : meteo Wittenheim (puis 'et a Paris')\n" +
+"- Définitions : def : mot | Livres : livre : titre\n" +
+"- Web : cherche : sujet (ou auto)\n" +
+"- Apprendre : apprends : mot = reponse\n" +
+"- Sauvegarde : export appris | import appris : {"mot":"rep"}\n" +
+"- Audio : bouton Lire | oubli tout",
+"bot"
+);
+}
+
+function handleGame(raw) {
+var c = cleanText(raw);
+if (c === "stop" || c === "quitter") {
+game = null;
+updateStatus();
+return "Jeu arrêté.";
+}
+var n = parseInt(raw, 10);
+if (isNaN(n) || n < 1 || n > 20) return "Tape un nombre entre 1 et 20 (ou stop).";
+game.tries -= 1;
+if (n === game.target) {
+game = null;
+updateStatus();
+return "Bravo, c'était bien " + n + " !";
+}
+if (game.tries <= 0) {
+var ans = game.target;
+game = null;
+updateStatus();
+return "Perdu, c'était " + ans + ".";
+}
+return (n < game.target ? "Plus grand" : "Plus petit") + " (" + game.tries + " essai(s)).";
+}
+
+function handleRps(raw) {
+var c = cleanText(raw);
+if (c === "stop" || c === "quitter") {
+rpsMode = false;
+updateStatus();
+return "PFC arrêté.";
+}
+var move = "";
+if (c.indexOf("pierre") !== -1) move = "pierre";
+else if (c.indexOf("feuille") !== -1 || c.indexOf("papier") !== -1) move = "feuille";
+else if (c.indexOf("ciseau") !== -1) move = "ciseaux";
+if (!move) return "Choisis pierre, feuille ou ciseaux (ou stop).";
+
+var choices = ["pierre", "feuille", "ciseaux"];
+var botMove = choices[Math.floor(Math.random() * 3)];
+var res = "Égalité !";
+if (
+(move === "pierre" && botMove === "ciseaux") ||
+(move === "feuille" && botMove === "pierre") ||
+(move === "ciseaux" && botMove === "feuille")
+) {
+res = "Tu gagnes !";
+} else if (move !== botMove) {
+res = "Je gagne !";
+}
+return "Toi : " + move + " | Bot : " + botMove + " -> " + res;
+}
+
+function calcSimple(raw) {
+var s = raw.replace(/,/g, ".").replace(/ /g, "");
+var ops = ["+", "-", "*", "/"];
+for (var i = 0; i < ops.length; i++) {
+var op = ops[i];
+var idx = s.indexOf(op, 1);
+if (idx > 0) {
+var a = parseFloat(s.slice(0, idx));
+var b = parseFloat(s.slice(idx + 1));
+if (!isNaN(a) && !isNaN(b) && s.slice(idx + 1).indexOf("+") === -1 && s.slice(idx + 1).indexOf("-") === -1 && s.slice(idx + 1).indexOf("") === -1 && s.slice(idx + 1).indexOf("/") === -1) {
+if (op === "+") return raw + " = " + (a + b);
+if (op === "-") return raw + " = " + (a - b);
+if (op === "") return raw + " = " + (a * b);
+if (op === "/") return b === 0 ? "Division par zero impossible." : raw + " = " + (a / b);
+}
+}
+}
+return null;
+}
+
+function isWeatherQuery(c) {
+return (
+c.indexOf("meteo") !== -1 ||
+c.indexOf("quel temps") !== -1 ||
+c.indexOf("temperature") !== -1 ||
+c.indexOf("pluie") !== -1 ||
+c.indexOf("neige") !== -1 ||
+c.indexOf("orage") !== -1
+);
+}
+
+function extractFollowUpCity(raw) {
+var c = cleanText(raw).replace(/'/g, " ");
+if (c.indexOf("et a ") === 0 || c.indexOf("et au ") === 0) {
+return raw.slice(5).replace(/\b(aujourd'?hui|demain|hier|ce soir|ce matin|maintenant|en ce moment)\b/gi, "").replace(/[?!.,]/g, "").trim();
+}
+return null;
+}
+
+function extractCityForWeather(raw, allowFallback) {
+var c = cleanText(raw).replace(/'/g, " ");
+var idx = c.lastIndexOf(" a ");
+var city = "";
+if (idx !== -1) {
+city = raw.slice(idx + 3);
+} else if (c.indexOf("meteo ") === 0) {
+city = raw.slice(6);
+}
+city = city
+.replace(/\b(aujourd'?hui|demain|hier|ce soir|ce matin|maintenant|en ce moment)\b/gi, "")
+.replace(/[?!.,]/g, "")
+.trim();
+if (city) return city;
+return allowFallback ? (lastWeatherCity || userCity || "") : "";
+}
+
+function weatherCodeLabel(code) {
+if (code === 0) return "Ciel dégagé";
+if (code <= 3) return "Nuageux / éclaircies";
+if (code <= 48) return "Brouillard";
+if (code <= 67) return "Pluie";
+if (code <= 77) return "Neige";
+if (code <= 82) return "Averses";
+if (code >= 95) return "Orage";
+return "Conditions variables";
+}
+
+function searchWeather(city, callback) {
+if (!city) {
+callback("Précise une ville pour la météo (ex. : meteo Paris).");
+return;
+}
+if (!webEnabled) {
+callback("Mode Web désactivé : impossible de vérifier la météo de " + city + ".");
+return;
+}
+var geoUrl = "https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(city) + "&count=1&language=fr&format=json";
+fetch(geoUrl)
+.then(function(res) { return res.json(); })
+.then(function(geo) {
+var place = geo && geo.results && geo.results[0];
+if (!place) {
+lastTopic = "weather";
+callback("Ville introuvable pour la météo : « " + city + " ».");
+return;
+}
+var wxUrl = "https://api.open-meteo.com/v1/forecast?latitude=" + place.latitude + "&longitude=" + place.longitude + "&current=temperature_2m,weather_code,wind_speed_10m&timezone=auto";
+return fetch(wxUrl)
+.then(function(r) { return r.json(); })
+.then(function(wx) {
+var cur = wx && wx.current;
+if (!cur) {
+callback("Météo indisponible pour " + place.name + ".");
+return;
+}
+lastTopic = "weather";
+lastWeatherCity = place.name;
+saveState();
+updateStatus();
+callback(
+"Météo à " + place.name + " : " +
+cur.temperature_2m + "°C, " +
+weatherCodeLabel(cur.weather_code) +
+" (vent " + cur.wind_speed_10m + " km/h)."
+);
+});
+})
+.catch(function() {
+callback("Météo indisponible hors ligne pour « " + city + " ».");
+});
+}
+
+function searchDef(word, callback) {
+if (!webEnabled) {
+callback("Mode Web désactivé.");
+return;
+}
+var url = "https://fr.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&exchars=320&titles=" + encodeURIComponent(word.trim()) + "&format=json&origin=*";
+fetch(url)
+.then(function(res) { return res.json(); })
+.then(function(data) {
+var pages = data && data.query && data.query.pages ? data.query.pages : {};
+var keys = Object.keys(pages);
+if (!keys.length || keys[0] === "-1") {
+callback("Aucune définition Wiktionnaire pour « " + word + " ».");
+return;
+}
+var p = pages[keys[0]];
+var txt = (p.extract || "").replace(/\s+/g, " ").trim();
+callback("Wiktionnaire — " + p.title + " : " + (txt || "Entrée trouvée sans extrait."));
+})
+.catch(function() {
+callback("Wiktionnaire inaccessible hors ligne.");
+});
+}
+
+function searchBook(title, callback) {
+if (!webEnabled) {
+callback("Mode Web désactivé.");
+return;
+}
+var url = "https://openlibrary.org/search.json?q=" + encodeURIComponent(title.trim()) + "&limit=1";
+fetch(url)
+.then(function(res) { return res.json(); })
+.then(function(data) {
+var doc = data && data.docs && data.docs[0];
+if (!doc) {
+callback("Aucun livre trouvé pour « " + title + " ».");
+return;
+}
+var author = doc.author_name && doc.author_name[0] ? doc.author_name[0] : "Auteur inconnu";
+var year = doc.first_publish_year ? " (" + doc.first_publish_year + ")" : "";
+callback("OpenLibrary — " + doc.title + year + " par " + author + ".");
+})
+.catch(function() {
+callback("OpenLibrary inaccessible hors ligne.");
+});
+}
+
+function cleanWikiText(txt) {
+var s = decodeHtml(String(txt || "").replace(/<[^>]+>/g, ""));
+s = s.replace(/^Pour les articles homonymes,[^.].\s/i, "");
+return s.trim();
+}
+
+function buildWikiQuery(raw) {
+var c = cleanText(raw).replace(/'/g, " ");
+var parts = c.split(" ");
+var stop = {
+"combien": 1, "y": 1, "a": 1, "t": 1, "il": 1, "de": 1, "du": 1, "des": 1,
+"le": 1, "la": 1, "les": 1, "un": 1, "une": 1, "dans": 1, "sur": 1,
+"est": 1, "sont": 1, "quoi": 1, "quel": 1, "quelle": 1, "qui": 1, "pour": 1,
+"hier": 1, "aujourd": 1, "hui": 1, "ont": 1, "ete": 1, "en": 1, "eu": 1, "et": 1
+};
+var kept = [];
+for (var i = 0; i < parts.length; i++) {
+var w = parts[i];
+if (w && !stop[w]) kept.push(w);
+}
+return kept.length ? kept.join(" ") : raw;
+}
+
+function fetchWikiSummary(title, cleanedQuery, callback) {
+var sumUrl = "https://fr.wikipedia.org/api/rest_v1/page/summary/" + encodeURIComponent(title);
+fetch(sumUrl)
+.then(function(res) { return res.ok ? res.json() : null; })
+.then(function(sum) {
+if (sum && sum.extract) {
+callback("Wikipédia (" + cleanedQuery + ") — " + cleanWikiText(sum.title) + " : " + cleanWikiText(sum.extract));
+} else {
+callback("Wikipédia (" + cleanedQuery + ") — " + cleanWikiText(title) + ".");
+}
+})
+.catch(function() {
+callback("Wikipédia (" + cleanedQuery + ") — " + cleanWikiText(title) + ".");
+});
+}
+
+function searchWiki(query, callback) {
+if (!webEnabled) {
+callback("Mode Web désactivé. Active Web: ON ou utilise apprends : mot = reponse.");
+return;
+}
+var low = cleanText(query);
+var isLiveStats = (low.indexOf("mort") !== -1 || low.indexOf("deces") !== -1) && (low.indexOf("hier") !== -1 || low.indexOf("aujourd") !== -1);
+if (isLiveStats) {
+callback("Je n'ai pas de bilan de mortalité en temps réel pour hier/aujourd'hui (Wikipédia ne couvre pas ce chiffre).");
+return;
+}
+var cleanedQuery = buildWikiQuery(query);
+var url = "https://fr.wikipedia.org/w/api.php?action=query&list=search&srsearch=" + encodeURIComponent(cleanedQuery) + "&format=json&origin=*&srlimit=1";
+fetch(url)
+.then(function(res) { return res.json(); })
+.then(function(data) {
+var hits = data && data.query && data.query.search ? data.query.search : [];
+if (!hits.length) {
+callback("Aucun résultat Wikipédia pour « " + cleanedQuery + " ».");
+return;
+}
+var title = cleanWikiText(hits[0].title);
+var snippet = cleanWikiText(hits[0].snippet);
+if (snippet.length > 50) {
+callback("Wikipédia (" + cleanedQuery + ") — " + title + " : " + snippet);
+} else {
+fetchWikiSummary(title, cleanedQuery, callback);
+}
+})
+.catch(function() {
+callback("Recherche indisponible hors ligne. Essaie : apprends : " + cleanText(query) + " = reponse");
+});
+}
+
+function isFactQuestion(c) {
+return (
+c.indexOf("combien") !== -1 ||
+c.indexOf("pourquoi") !== -1 ||
+c.indexOf("qui est") !== -1 ||
+c.indexOf("c'est quoi") !== -1 ||
+c.indexOf("chiffre") !== -1 ||
+c.indexOf("stat") !== -1 ||
+c.indexOf("resence") !== -1 ||
+c.indexOf("recense") !== -1
+);
+}
+
+function matchStem(c, stem) {
+var idx = c.indexOf(stem);
+if (idx === -1) return false;
+if (stem.length <= 3) {
+var beforeOk = idx === 0 || !/[a-z0-9]/.test(c.charAt(idx - 1));
+var afterPos = idx + stem.length;
+var afterOk = afterPos >= c.length || !/[a-z0-9]/.test(c.charAt(afterPos));
+return beforeOk && afterOk;
+}
+return true;
+}
+
+function replyLocal(raw) {
+var c = cleanText(raw);
+
+if (c === "export appris") {
+return JSON.stringify(learned);
+}
+
+if (raw.toLowerCase().indexOf("import appris :") === 0 || raw.toLowerCase().indexOf("import appris:") === 0) {
+var jsonPart = raw.slice(raw.indexOf(":") + 1).trim();
+try {
+var parsed = JSON.parse(jsonPart);
+if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+var count = 0;
+for (var k in parsed) {
+if (Object.prototype.hasOwnProperty.call(parsed, k)) {
+learned[cleanText(k)] = String(parsed[k]);
+count += 1;
+}
+}
+saveState();
+return "Importé " + count + " entrée(s).";
+}
+} catch (e) {}
+return "Format : import appris : {"mot":"reponse"}";
+}
+
+if (c.indexOf("apprends :") === 0 || c.indexOf("apprends:") === 0) {
+var body = raw.slice(raw.indexOf(":") + 1);
+var eq = body.indexOf("=");
+if (eq !== -1) {
+var k = cleanText(body.slice(0, eq));
+var v = body.slice(eq + 1).trim();
+if (k && v) {
+learned[k] = v;
+saveState();
+return "Appris : « " + k + " » -> " + v;
+}
+}
+return "Format : apprends : mot = reponse";
+}
+
+if (learned[c]) return learned[c];
+
+var calc = calcSimple(raw);
+if (calc) return calc;
+
+if (c.indexOf("oubli tout") !== -1) {
+userName = "";
+userCity = "";
+lastWeatherCity = "";
+learned = {};
+lastTopic = "";
+saveState();
+updateStatus();
+return "J'ai effacé ta mémoire, ta météo et mes apprentissages.";
+}
+if (c.indexOf("oublie mon prenom") !== -1) {
+userName = "";
+saveState();
+updateStatus();
+return "J'ai oublié ton prénom.";
+}
+
+var namePrefixes = ["je m'appelle ", "mon prenom est ", "c'est "];
+for (var i = 0; i < namePrefixes.length; i++) {
+var p = namePrefixes[i];
+var idx = c.indexOf(p);
+if (idx !== -1) {
+var rest = raw.slice(idx + p.length).trim().split(" ")[0];
+if (rest) {
+userName = rest.charAt(0).toUpperCase() + rest.slice(1);
+saveState();
+updateStatus();
+return "Enchanté " + userName + " !";
+}
+}
+}
+
+var cityPrefixes = ["ma ville est ", "j'habite a ", "je vis a "];
+for (var j = 0; j < cityPrefixes.length; j++) {
+var cp = cityPrefixes[j];
+var cidx = c.indexOf(cp);
+if (cidx !== -1) {
+var city = raw.slice(cidx + cp.length).trim().split(" ")[0];
+if (city) {
+userCity = city.charAt(0).toUpperCase() + city.slice(1);
+saveState();
+updateStatus();
+return "Noté, tu es à " + userCity + " !";
+}
+}
+}
+
+if (c.indexOf("ma ville") !== -1 || c.indexOf("ou j'habite") !== -1) {
+return userCity ? "Tu es à " + userCity + "." : "Je ne connais pas encore ta ville.";
+}
+if (c.indexOf("mon prenom") !== -1 || c.indexOf("qui suis je") !== -1) {
+return userName ? "Tu t'appelles " + userName + "." : "Je ne connais pas encore ton prénom.";
+}
+if (matchStem(c, "aide") || matchStem(c, "commande") || matchStem(c, "menu")) {
+showHelpUI();
+return "";
+}
+if (matchStem(c, "pfc") || matchStem(c, "shifumi")) {
+startRpsUI();
+return "";
+}
+if (matchStem(c, "jeu") || matchStem(c, "devin") || matchStem(c, "jouer")) {
+startGameUI();
+return "";
+}
+
+for (var f = 0; f < FAQ.length; f++) {
+var faq = FAQ[f];
+var ok = true;
+for (var fs = 0; fs < faq.stems.length; fs++) {
+if (c.indexOf(faq.stems[fs]) === -1) {
+ok = false;
+break;
+}
+}
+if (ok) return faq.answer;
+}
+
+if (isWeatherQuery(c) || isFactQuestion(c)) return null;
+
+for (var b = 0; b < BANK.length; b++) {
+var item = BANK[b];
+for (var s = 0; s < item.stems.length; s++) {
+if (matchStem(c, item.stems[s])) {
+var pool = typeof item.replies === "function" ? item.replies() : item.replies;
+return pick(pool);
+}
+}
+}
+
+return null;
+}
+
+function sendMsg() {
+var input = document.getElementById("q");
+var txt = input.value.trim();
+if (!txt) return;
+addMsg(txt, "user");
+input.value = "";
+
+if (game) {
+addMsg(handleGame(txt), "bot");
+return;
+}
+if (rpsMode) {
+addMsg(handleRps(txt), "bot");
+return;
+}
+
+var low = cleanText(txt);
+if (low.indexOf("def :") === 0 || low.indexOf("def:") === 0) {
+var w = txt.slice(txt.indexOf(":") + 1).trim();
+addMsg("Définition de " + w + "...", "bot");
+searchDef(w, function(res) { addMsg(res, "bot"); });
+return;
+}
+if (low.indexOf("livre :") === 0 || low.indexOf("livre:") === 0) {
+var bk = txt.slice(txt.indexOf(":") + 1).trim();
+addMsg("Recherche livre " + bk + "...", "bot");
+searchBook(bk, function(res) { addMsg(res, "bot"); });
+return;
+}
+if (low.indexOf("cherche :") === 0 || low.indexOf("cherche:") === 0) {
+var query = txt.slice(txt.indexOf(":") + 1).trim();
+if (!query) {
+addMsg("Format : cherche : sujet", "bot");
+return;
+}
+addMsg("Recherche sur Wikipédia...", "bot");
+searchWiki(query, function(res) { addMsg(res, "bot"); });
+return;
+}
+
+if (lastTopic === "weather") {
+var followCity = extractFollowUpCity(txt);
+if (followCity) {
+addMsg("Recherche météo pour " + followCity + "...", "bot");
+searchWeather(followCity, function(res) { addMsg(res, "bot"); });
+return;
+}
+if (low === "pour la meteo" || low === "meteo") {
+var targetCity = lastWeatherCity || userCity || "";
+addMsg("Recherche météo pour " + (targetCity || "ville") + "...", "bot");
+searchWeather(targetCity, function(res) { addMsg(res, "bot"); });
+return;
+}
+}
+
+if (isWeatherQuery(low)) {
+var city = extractCityForWeather(txt, false);
+addMsg("Recherche météo pour " + (city || "ville") + "...", "bot");
+searchWeather(city, function(res) { addMsg(res, "bot"); });
+return;
+}
+
+var localAns = replyLocal(txt);
+if (localAns !== null) {
+if (localAns) addMsg(localAns, "bot");
+return;
+}
+
+if (webEnabled) {
+addMsg("Pas en local, je tente Wikipédia...", "bot");
+searchWiki(txt, function(res) { addMsg(res, "bot"); });
+} else {
+addMsg("Pas de réponse locale pour « " + txt + " ». Active Web: ON ou apprends : mot = reponse.", "bot");
+}
+}
+
+function clearChat() {
+document.getElementById("log").innerHTML = "";
+game = null;
+rpsMode = false;
+msgCount = 0;
+lastBotMsg = "";
+lastTopic = "";
+updateStatus();
+addMsg("Chat vidé.", "bot");
+}
+
+document.getElementById("q").addEventListener("keydown", function(e) {
+if (e.key === "Enter") sendMsg();
+});
+
+if ("serviceWorker" in navigator) {
+window.addEventListener("load", function() {
+navigator.serviceWorker.register("./sw.js").catch(function() {});
+});
+}
+
+loadState();
+var webBtnInit = document.getElementById("webBtn");
+if (webBtnInit) webBtnInit.textContent = "Web: " + (webEnabled ? "ON" : "OFF");
+updateStatus();
+addMsg("Bot V18 PWA prêt. Essaie « Lire », « export appris » ou « meteo Wittenheim ».", "bot");
+</script>
+</body>
+</html>
